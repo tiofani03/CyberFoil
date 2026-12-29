@@ -39,6 +39,7 @@ namespace inst::config {
     bool remoteHideIncompatibleCheats;
     bool remoteAllBaseOnly;
     bool remoteLegacyMode;
+    bool remoteMultiShopMode = true;
     bool remoteStartGridMode;
     bool offlineDbAutoCheckOnStartup;
     bool verboseInstallLogging;
@@ -929,6 +930,7 @@ namespace inst::config {
             {"remoteHideIncompatibleCheats", remoteHideIncompatibleCheats},
             {"remoteAllBaseOnly", remoteAllBaseOnly},
             {"remoteLegacyMode", remoteLegacyMode},
+            {"remoteMultiShopMode", remoteMultiShopMode},
             {"remoteStartGridMode", remoteStartGridMode},
             {"offlineDbAutoCheckOnStartup", offlineDbAutoCheckOnStartup},
             {"verboseInstallLogging", verboseInstallLogging},
@@ -967,7 +969,8 @@ namespace inst::config {
         remoteHideIncompatibleCheats = false;
         remoteAllBaseOnly = true;
         remoteLegacyMode = false;
-        remoteStartGridMode = false;
+        remoteMultiShopMode = true;
+        remoteStartGridMode = true;
         offlineDbAutoCheckOnStartup = true;
         verboseInstallLogging = false;
         bool hasHttpUserAgentModeKey = false;
@@ -1009,6 +1012,7 @@ namespace inst::config {
             if (j.contains("remoteHideIncompatibleCheats")) remoteHideIncompatibleCheats = j["remoteHideIncompatibleCheats"].get<bool>();
             if (j.contains("remoteAllBaseOnly")) remoteAllBaseOnly = j["remoteAllBaseOnly"].get<bool>();
             if (j.contains("remoteLegacyMode")) remoteLegacyMode = j["remoteLegacyMode"].get<bool>();
+            if (j.contains("remoteMultiShopMode")) remoteMultiShopMode = j["remoteMultiShopMode"].get<bool>();
             if (j.contains("remoteStartGridMode")) remoteStartGridMode = j["remoteStartGridMode"].get<bool>();
             if (j.contains("offlineDbAutoCheckOnStartup")) offlineDbAutoCheckOnStartup = j["offlineDbAutoCheckOnStartup"].get<bool>();
             if (j.contains("verboseInstallLogging")) verboseInstallLogging = j["verboseInstallLogging"].get<bool>();
@@ -1041,6 +1045,7 @@ namespace inst::config {
                 "remoteHideIncompatibleCheats",
                 "remoteAllBaseOnly",
                 "remoteLegacyMode",
+                "remoteMultiShopMode",
                 "remoteStartGridMode",
                 "offlineDbAutoCheckOnStartup",
                 "verboseInstallLogging"

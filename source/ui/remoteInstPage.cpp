@@ -1750,6 +1750,16 @@ namespace inst::ui {
             if (item.isCheat) return "Cheat";
             if (!item.saveId.empty() || this->isSaveSyncSection()) return "Save backup";
             std::string type = IsDlcItem(item) ? "DLC" : (IsUpdateItem(item) ? "Update" : "Game");
+            const int fmt = inst::multi_shop::FormatPriority(item.name, item.url);
+            if (fmt == 4) type += "  •  NSZ";
+            else if (fmt == 3) type += "  •  XCZ";
+            else if (fmt == 2) type += "  •  NSP";
+            else if (fmt == 1) type += "  •  XCI";
+            if (!item.sourceShopName.empty()) {
+                type += "  •  " + item.sourceShopName;
+                if (item.mirrors.size() > 1)
+                    type += " (+" + std::to_string(item.mirrors.size() - 1) + ")";
+            }
             std::uint64_t baseId = 0;
             const bool installedBase = IsBaseItem(item) && DeriveBaseTitleId(item, baseId)
                 && this->installedSnapshot.baseInstalled.count(baseId) > 0
@@ -3078,6 +3088,7 @@ namespace inst::ui {
         };
 
         bool hasAllSection = false;
+        bool hasNewGamesSection = false;
         bool hasUpdatesSection = false;
         bool hasDlcSection = false;
         int allSectionIndex = -1;
@@ -3087,6 +3098,8 @@ namespace inst::ui {
                 hasAllSection = true;
                 if (allSectionIndex < 0)
                     allSectionIndex = static_cast<int>(i);
+            } else if (id == "new_games" || id == "new") {
+                hasNewGamesSection = true;
             } else if (id == "updates" || id == "update") {
                 hasUpdatesSection = true;
             } else if (id == "dlc" || id == "addon" || id == "add-on" || id == "add_ons") {
@@ -3094,7 +3107,7 @@ namespace inst::ui {
             }
         }
 
-        if (!hasAllSection || (hasUpdatesSection && hasDlcSection))
+        if (!hasAllSection || (hasNewGamesSection && hasUpdatesSection && hasDlcSection))
             return;
 
         auto isBaseInstalled = [&](std::uint64_t baseTitleId) {
@@ -3104,14 +3117,16 @@ namespace inst::ui {
             return (it != this->installedSnapshot.baseInstalled.end()) && it->second;
         };
 
+        std::vector<remoteInstStuff::RemoteItem> newGames;
         std::vector<remoteInstStuff::RemoteItem> updates;
         std::vector<remoteInstStuff::RemoteItem> dlcs;
+        std::unordered_set<std::string> seenNewGameKeys;
         std::unordered_set<std::string> seenUpdateKeys;
         std::unordered_set<std::string> seenDlcKeys;
 
         for (const auto& section : this->remoteSections) {
             const std::string id = normalizeSectionId(section.id);
-            if (id == "installed" || id == "updates" || id == "update" || id == "dlc" || id == "addon" || id == "add-on" || id == "add_ons")
+            if (id == "installed" || id == "new_games" || id == "new" || id == "updates" || id == "update" || id == "dlc" || id == "addon" || id == "add-on" || id == "add_ons")
                 continue;
 
             for (const auto& item : section.items) {
@@ -3121,6 +3136,14 @@ namespace inst::ui {
                 std::uint64_t baseTitleId = 0;
                 const bool hasBaseTitleId = DeriveBaseTitleId(item, baseTitleId);
                 const bool baseInstalled = hasBaseTitleId && isBaseInstalled(baseTitleId);
+
+                if (!hasNewGamesSection && IsBaseItem(item) && !baseInstalled) {
+                    const std::string key = BuildItemIdentityKey(item);
+                    if (!key.empty() && !seenNewGameKeys.insert(key).second)
+                        continue;
+                    newGames.push_back(item);
+                    continue;
+                }
 
                 if (!hasUpdatesSection && IsUpdateItem(item)) {
                     if (!baseInstalled)
@@ -3150,10 +3173,24 @@ namespace inst::ui {
                 return inst::util::ignoreCaseCompare(a.name, b.name);
             });
         };
+        std::sort(newGames.begin(), newGames.end(), [](const remoteInstStuff::RemoteItem& a, const remoteInstStuff::RemoteItem& b) {
+            if (a.releaseDate != b.releaseDate)
+                return a.releaseDate > b.releaseDate;
+            return inst::util::ignoreCaseCompare(a.name, b.name);
+        });
         sortByName(updates);
         sortByName(dlcs);
 
         int insertIndex = (allSectionIndex >= 0) ? (allSectionIndex + 1) : static_cast<int>(this->remoteSections.size());
+        if (!hasNewGamesSection && !newGames.empty()) {
+            const int newGamesPos = (allSectionIndex >= 0) ? allSectionIndex : 0;
+            remoteInstStuff::RemoteSection newGamesSection;
+            newGamesSection.id = "new_games";
+            newGamesSection.title = "New Games";
+            newGamesSection.items = std::move(newGames);
+            this->remoteSections.insert(this->remoteSections.begin() + newGamesPos, std::move(newGamesSection));
+            insertIndex++;
+        }
         if (!hasUpdatesSection && !updates.empty()) {
             remoteInstStuff::RemoteSection updatesSection;
             updatesSection.id = "updates";
@@ -4185,12 +4222,16 @@ namespace inst::ui {
         this->setLoadingProgress(-1, true);
         mainApp->CallForRender();
 
-        const std::string cacheKey = remoteUrl + "\n" + inst::config::remoteUser + "\n" + inst::config::remotePass + "\n" + (inst::config::remoteLegacyMode ? "1" : "0");
+        const auto allProfiles = inst::config::LoadRemotes();
+        const bool useMultiShop = inst::config::remoteMultiShopMode && allProfiles.size() > 1;
+        const std::string cacheKey = useMultiShop
+            ? ("multi:" + std::to_string(allProfiles.size()))
+            : (remoteUrl + "\n" + inst::config::remoteUser + "\n" + inst::config::remotePass + "\n" + (inst::config::remoteLegacyMode ? "1" : "0"));
         const bool canUseCatalogCache = !forceRefresh
             && this->catalogCacheValid
             && this->catalogCacheKey == cacheKey
             && !this->catalogCacheSections.empty()
-            && (!this->catalogCacheUsedLegacyFallback || inst::config::remoteLegacyMode);
+            && (!this->catalogCacheUsedLegacyFallback || inst::config::remoteLegacyMode || useMultiShop);
 
         if (canUseCatalogCache) {
             updateLoadingProgress(89, "Using cached catalog...", true);
@@ -4209,14 +4250,25 @@ namespace inst::ui {
                     fetchDownloaded.store(downloaded, std::memory_order_relaxed);
                     fetchTotal.store(total, std::memory_order_relaxed);
                 };
-                fetchedSections = remoteInstStuff::FetchRemoteSections(
-                    remoteUrl,
-                    inst::config::remoteUser,
-                    inst::config::remotePass,
-                    fetchError,
-                    &fetchUsedLegacyFallback,
-                    fetchProgressCb
-                );
+                if (useMultiShop) {
+                    std::vector<inst::multi_shop::ShopStatus> statuses;
+                    fetchedSections = remoteInstStuff::FetchMergedRemoteSections(
+                        allProfiles,
+                        fetchError,
+                        &statuses,
+                        fetchProgressCb
+                    );
+                    fetchUsedLegacyFallback = true;
+                } else {
+                    fetchedSections = remoteInstStuff::FetchRemoteSections(
+                        remoteUrl,
+                        inst::config::remoteUser,
+                        inst::config::remotePass,
+                        fetchError,
+                        &fetchUsedLegacyFallback,
+                        fetchProgressCb
+                    );
+                }
                 fetchDone.store(true, std::memory_order_release);
             });
 
@@ -4246,7 +4298,7 @@ namespace inst::ui {
             error = fetchError;
             usedLegacyFallback = fetchUsedLegacyFallback;
             if (error.empty() && !this->remoteSections.empty() &&
-                (!usedLegacyFallback || inst::config::remoteLegacyMode)) {
+                (!usedLegacyFallback || inst::config::remoteLegacyMode || useMultiShop)) {
                 this->catalogCacheValid = true;
                 this->catalogCacheKey = cacheKey;
                 this->catalogCacheUsedLegacyFallback = usedLegacyFallback;

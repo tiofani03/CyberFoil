@@ -670,7 +670,9 @@ namespace {
         }
 
         if (!std::filesystem::exists(filePath)) {
-            bool ok = inst::curl::downloadImageWithAuth(item.iconUrl, filePath.c_str(), inst::config::remoteUser, inst::config::remotePass, 8000);
+            const std::string& authUser = item.sourceUser.empty() && item.sourcePass.empty() ? inst::config::remoteUser : item.sourceUser;
+            const std::string& authPass = item.sourceUser.empty() && item.sourcePass.empty() ? inst::config::remotePass : item.sourcePass;
+            bool ok = inst::curl::downloadImageWithAuth(item.iconUrl, filePath.c_str(), authUser, authPass, 8000);
             if (!ok && std::filesystem::exists(filePath))
                 std::filesystem::remove(filePath);
         }
@@ -2296,6 +2298,163 @@ namespace remoteInstStuff {
         return sections;
     }
 
+    std::vector<RemoteSection> FetchMergedRemoteSections(const std::vector<inst::config::RemoteProfile>& profiles, std::string& error, std::vector<inst::multi_shop::ShopStatus>* outStatuses, const RemoteFetchProgressCallback& progressCb)
+    {
+        std::vector<RemoteSection> sections;
+        error.clear();
+        if (outStatuses)
+            outStatuses->clear();
+        if (profiles.empty()) {
+            error = "No Remote profiles configured.";
+            return sections;
+        }
+
+        struct WorkerResult {
+            inst::multi_shop::ShopCatalogInput input;
+            inst::multi_shop::ShopStatus status;
+            std::vector<RemoteItem> rawItems;
+        };
+
+        std::vector<WorkerResult> results(profiles.size());
+        std::vector<std::thread> workers;
+        workers.reserve(profiles.size());
+        std::atomic<std::uint64_t> totalDownloaded{0};
+
+        for (std::size_t i = 0; i < profiles.size(); ++i) {
+            const auto& prof = profiles[i];
+            std::string url = inst::config::BuildRemoteUrl(prof);
+            if (url.empty())
+                url = prof.wanUrl.empty() ? prof.lanUrl : prof.wanUrl;
+            const std::string origin = NormalizeRemoteUrl(url);
+            const std::string shopTitle = prof.title.empty() ? prof.host : prof.title;
+            results[i].input.shopName = shopTitle;
+            results[i].input.originUrl = origin;
+            results[i].input.user = prof.username;
+            results[i].input.pass = prof.password;
+            results[i].input.priority = prof.favourite ? 10 : 0;
+            results[i].status.shopName = shopTitle;
+            results[i].status.originUrl = origin;
+
+            workers.emplace_back([&, i, url, prof]() {
+                if (url.empty()) {
+                    results[i].status.ok = false;
+                    results[i].status.error = "Empty URL";
+                    return;
+                }
+                std::string fetchErr;
+                std::uint64_t lastBytes = 0;
+                auto cb = [&](std::uint64_t dl, std::uint64_t) {
+                    if (dl > lastBytes) {
+                        const std::uint64_t delta = dl - lastBytes;
+                        lastBytes = dl;
+                        const auto agg = totalDownloaded.fetch_add(delta, std::memory_order_relaxed) + delta;
+                        if (progressCb)
+                            progressCb(agg, 0);
+                    }
+                };
+                std::vector<RemoteItem> items = FetchRemote(url, prof.username, prof.password, fetchErr, cb);
+                if (items.empty() && !fetchErr.empty()) {
+                    results[i].status.ok = false;
+                    results[i].status.error = fetchErr;
+                    return;
+                }
+                results[i].status.ok = true;
+                results[i].status.itemCount = items.size();
+                results[i].rawItems = std::move(items);
+            });
+        }
+
+        for (auto& t : workers) {
+            if (t.joinable())
+                t.join();
+        }
+
+        std::unordered_map<std::string, RemoteItem> remoteLookup;
+        std::size_t okCount = 0;
+        std::string firstError;
+
+        for (auto& res : results) {
+            if (outStatuses)
+                outStatuses->push_back(res.status);
+            if (!res.status.ok) {
+                if (firstError.empty() && !res.status.error.empty())
+                    firstError = res.status.shopName + ": " + res.status.error;
+                continue;
+            }
+            ++okCount;
+            res.input.items.reserve(res.rawItems.size());
+            for (const auto& r : res.rawItems) {
+                inst::multi_shop::CatalogItem c;
+                c.name = r.name;
+                c.url = r.url;
+                c.indexSourceUrl = r.indexSourceUrl;
+                c.iconUrl = r.iconUrl;
+                c.requestHeaders = r.requestHeaders;
+                c.size = r.size;
+                c.titleId = r.titleId;
+                c.appVersion = r.appVersion;
+                c.releaseDate = r.releaseDate;
+                c.appType = r.appType;
+                c.hasTitleId = r.hasTitleId;
+                c.hasAppVersion = r.hasAppVersion;
+                c.hasReleaseDate = r.hasReleaseDate;
+                c.hasIconUrl = r.hasIconUrl;
+                c.sourceShopName = res.input.shopName;
+                c.sourceOriginUrl = res.input.originUrl;
+                c.sourceUser = res.input.user;
+                c.sourcePass = res.input.pass;
+                res.input.items.push_back(std::move(c));
+                if (!r.url.empty())
+                    remoteLookup.emplace(r.url, r);
+            }
+        }
+
+        if (okCount == 0) {
+            error = firstError.empty() ? "All Remote shops failed to respond." : firstError;
+            return sections;
+        }
+
+        std::vector<inst::multi_shop::ShopCatalogInput> inputs;
+        inputs.reserve(results.size());
+        for (auto& res : results) {
+            if (res.status.ok)
+                inputs.push_back(std::move(res.input));
+        }
+
+        std::vector<inst::multi_shop::CatalogItem> merged = inst::multi_shop::MergeShopCatalogs(inputs);
+        std::vector<RemoteItem> mergedItems;
+        mergedItems.reserve(merged.size());
+        for (auto& m : merged) {
+            RemoteItem r;
+            auto it = remoteLookup.find(m.url);
+            if (it != remoteLookup.end())
+                r = it->second;
+            r.name = std::move(m.name);
+            r.url = std::move(m.url);
+            r.indexSourceUrl = std::move(m.indexSourceUrl);
+            r.iconUrl = std::move(m.iconUrl);
+            r.requestHeaders = std::move(m.requestHeaders);
+            r.size = m.size;
+            r.titleId = m.titleId;
+            r.appVersion = m.appVersion;
+            r.releaseDate = m.releaseDate;
+            r.appType = m.appType;
+            r.hasTitleId = m.hasTitleId;
+            r.hasAppVersion = m.hasAppVersion;
+            r.hasReleaseDate = m.hasReleaseDate;
+            r.hasIconUrl = m.hasIconUrl;
+            r.sourceShopName = std::move(m.sourceShopName);
+            r.sourceOriginUrl = std::move(m.sourceOriginUrl);
+            r.sourceUser = std::move(m.sourceUser);
+            r.sourcePass = std::move(m.sourcePass);
+            r.mirrors = std::move(m.mirrors);
+            mergedItems.push_back(std::move(r));
+        }
+
+        sections.push_back({"all", "All", std::move(mergedItems)});
+        return sections;
+    }
+
     bool FetchRemoteTitleInfo(const std::string& remoteUrl, std::uint64_t titleId, const std::string& user, const std::string& pass, RemoteTitleInfo& info, std::string& error, const std::function<bool()>& canceled) {
         info = {};
         error.clear();
@@ -2979,6 +3138,17 @@ namespace remoteInstStuff {
         try {
             while (auto next = inst::ui::instPage::nextQueuedItem()) {
                 const size_t i = *next;
+                const std::string& itemUser = catalog[i].sourceUser.empty() && catalog[i].sourcePass.empty()
+                    ? inst::config::remoteUser : catalog[i].sourceUser;
+                const std::string& itemPass = catalog[i].sourceUser.empty() && catalog[i].sourcePass.empty()
+                    ? inst::config::remotePass : catalog[i].sourcePass;
+                const std::string itemOrigin = catalog[i].sourceOriginUrl.empty()
+                    ? NormalizeRemoteUrl(inst::config::remoteUrl) : catalog[i].sourceOriginUrl;
+                if (!itemUser.empty() || !itemPass.empty())
+                    tin::network::SetBasicAuth(itemUser, itemPass, itemOrigin);
+                else
+                    tin::network::ClearBasicAuth();
+
                 LOG_DEBUG("%s %s\n", "Install request from", catalog[i].url.c_str());
                 currentName = names[i];
                 currentGoogleDriveWithoutApiKey = catalog[i].googleDriveWithoutApiKey;

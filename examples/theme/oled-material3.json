@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "enabled": true,
+  "name": "OLED Material 3",
+  "colors": {
+    "background": "#0B0D10",
+    "header": "#0B0D10FF",
+    "footer": "#0B0D10FF",
+    "panel": "#161A22FF",
+    "text": "#E8F0F2FF",
+    "selected_text": "#FFFFFFFF",
+    "muted_text": "#8C9AA8FF",
+    "accent": "#00E5B8FF",
+    "highlight": "#113B33FF",
+    "scrollbar": "#00E5B880",
+    "progress_track": "#1C2430FF"
+  },
+  "images": {
+    "background": ""
+  }
+}

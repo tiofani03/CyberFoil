@@ -51,6 +51,7 @@ namespace inst::config {
     extern bool remoteHideIncompatibleCheats;
     extern bool remoteAllBaseOnly;
     extern bool remoteLegacyMode;
+    extern bool remoteMultiShopMode;
     extern bool remoteStartGridMode;
     extern bool offlineDbAutoCheckOnStartup;
     extern bool verboseInstallLogging;

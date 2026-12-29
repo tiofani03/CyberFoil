@@ -4,6 +4,8 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "util/config.hpp"
+#include "util/multi_shop.hpp"
 
 namespace remoteInstStuff {
     using RemoteFetchProgressCallback = std::function<void(std::uint64_t downloaded, std::uint64_t total)>;
@@ -36,6 +38,11 @@ namespace remoteInstStuff {
         bool hasAppId = false;
         bool googleDriveWithoutApiKey = false;
         bool isCheat = false;
+        std::string sourceShopName;
+        std::string sourceOriginUrl;
+        std::string sourceUser;
+        std::string sourcePass;
+        std::vector<inst::multi_shop::MirrorSource> mirrors;
         // Cached base/update/DLC classification; 0 means "not classified yet".
         // Filled once while sections are built, see ClassifyItem() in ui/remoteInstPage.cpp.
         std::uint8_t typeFlags = 0;
@@ -56,6 +63,7 @@ namespace remoteInstStuff {
 
     std::vector<RemoteItem> FetchRemote(const std::string& remoteUrl, const std::string& user, const std::string& pass, std::string& error, const RemoteFetchProgressCallback& progressCb = RemoteFetchProgressCallback());
     std::vector<RemoteSection> FetchRemoteSections(const std::string& remoteUrl, const std::string& user, const std::string& pass, std::string& error, bool* outUsedLegacyFallback = nullptr, const RemoteFetchProgressCallback& progressCb = RemoteFetchProgressCallback());
+    std::vector<RemoteSection> FetchMergedRemoteSections(const std::vector<inst::config::RemoteProfile>& profiles, std::string& error, std::vector<inst::multi_shop::ShopStatus>* outStatuses = nullptr, const RemoteFetchProgressCallback& progressCb = RemoteFetchProgressCallback());
     std::string FetchRemoteMotd(const std::string& remoteUrl, const std::string& user, const std::string& pass);
     std::string GetRemoteApiPrefix();
     bool DownloadCheatText(const RemoteItem& item, const std::string& user, const std::string& pass, std::string& text, std::string& error);
